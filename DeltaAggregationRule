@@ -1,0 +1,372 @@
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Arrays;
+import java.util.Map;
+import connector.common.JsonUtil;
+import connector.common.Util;
+import sailpoint.connector.webservices.Endpoint;
+import sailpoint.object.ProvisioningPlan;
+import sailpoint.object.ProvisioningPlan.AccountRequest;
+import sailpoint.object.ProvisioningPlan.AttributeRequest;
+
+String BASE_URL = (String) application.getAttributeValue("genericWebServiceBaseUrl");
+String CLIENT_ID = (String) application.getAttributeValue("client_id");
+String CLIENT_SECRET = (String) application.getAttributeValue("client_secret");
+String OAUTH_URL = BASE_URL + "/oauth2/token";
+
+String departmentValue = null;
+String orgValue = null;
+Object userId = null;
+String userName = null;
+String trainingId = null;
+String jobTitlte = null;
+
+Map map = new HashMap();
+
+public String getBearerToken(String oauthUrl, String clientId, String clientSecret) throws Exception {
+    Map oauthHeaders = new HashMap();
+    oauthHeaders.put("Content-Type", "application/json");
+
+    Map oauthBodyMap = new HashMap();
+    oauthBodyMap.put("clientId", clientId);
+    oauthBodyMap.put("clientSecret", clientSecret);
+    oauthBodyMap.put("grantType", "client_credentials");
+    oauthBodyMap.put("scope", "all");
+
+    String requestBody = JsonUtil.render(oauthBodyMap);
+    List allowedStatus = Arrays.asList("200");
+
+    String response = restClient.executePost(oauthUrl, requestBody, oauthHeaders, allowedStatus);
+    Object parsed = JsonUtil.parse(response);
+    if (parsed instanceof Map) {
+        Map respMap = (Map) parsed;
+        return (String) respMap.get("access_token");
+    }
+    throw new Exception("Failed to retrieve access token after retries.");
+}
+
+public Integer getDepartmentId(String foapalId) {
+    String depFetchUrl = BASE_URL + "/x/organizations/v1/ous?typeId=16&externalId=" + foapalId;
+
+    Map headers = new HashMap();
+    headers.put("Authorization", "Bearer " + getBearerToken(OAUTH_URL, CLIENT_ID, CLIENT_SECRET));
+    headers.put("Accept", "application/json");
+
+    List allowedStatus = Arrays.asList("200");
+
+    String apiResponse = restClient.executeGet(depFetchUrl, headers, allowedStatus);
+    Map responseMap = JsonUtil.toMap(apiResponse);
+    List dataList = (List) responseMap.get("data");
+
+    if (dataList != null && !dataList.isEmpty()) {
+        Map firstEntry = (Map) dataList.get(0);
+        Integer departmentId = (Integer) firstEntry.get("id");
+        log.error("Cornerstone_Create_BeforeOperationRule | getDepIdByAPICall | Retrieved Department ID: " + departmentId);
+        return departmentId;
+    } else {
+        log.error("Cornerstone_Create_BeforeOperationRule | getDepIdByAPICall | No department found for externalId: " + foapalId);
+        throw new Exception("Department not found for externalId: " + "" + depFetchUrl + " " + foapalId);
+    }
+}
+
+public List createOU(Integer departmentId, String orgId, String jobTitleId) {
+    List ouList = new ArrayList();
+
+    if (departmentId != null) {
+        Map deptMap = new HashMap();
+        deptMap.put("id", departmentId);
+        deptMap.put("typeId", 16);
+        ouList.add(deptMap);
+    }
+
+    if (jobTitleId != null) {
+        Map jobMap = new HashMap();
+        jobMap.put("id", jobTitleId);
+        jobMap.put("typeId", 4);
+        ouList.add(jobMap);
+    }
+
+    if (orgId != null && !orgId.isEmpty()) {
+        Map orgMap = new HashMap();
+        orgMap.put("id", orgId);
+        orgMap.put("typeId", 2);
+        ouList.add(orgMap);
+    } else {
+        Map defaultOrgMap = new HashMap();
+        defaultOrgMap.put("id", 2043);
+        defaultOrgMap.put("typeId", 2);
+        ouList.add(defaultOrgMap);
+    }
+
+    return ouList;
+}
+
+public boolean userAccountPresent(String userName) {
+    String inactiveUserFetch = BASE_URL + "/x/users/v2/employees?userName=" + userName + "&status=INACTIVE";
+    String activeUserFetch = BASE_URL + "/x/users/v2/employees?userName=" + userName + "&status=ACTIVE";
+
+    Map headers = new HashMap();
+    headers.put("Authorization", "Bearer " + getBearerToken(OAUTH_URL, CLIENT_ID, CLIENT_SECRET));
+    headers.put("Accept", "application/json");
+
+    List allowedStatus = Arrays.asList("200");
+
+    String inactiveResponse = restClient.executeGet(inactiveUserFetch, headers, allowedStatus);
+    Map inactiveMap = JsonUtil.toMap(inactiveResponse);
+    List inactiveData = (List) inactiveMap.get("data");
+
+    if (inactiveData != null && !inactiveData.isEmpty()) {
+        Map firstRecord = (Map) inactiveData.get(0);
+        if (firstRecord.containsKey("id")) {
+            return true;
+        }
+    }
+
+    String activeResponse = restClient.executeGet(activeUserFetch, headers, allowedStatus);
+    Map activeMap = JsonUtil.toMap(activeResponse);
+    List activeData = (List) activeMap.get("data");
+
+    if (activeData != null && !activeData.isEmpty()) {
+        Map firstRecord = (Map) activeData.get(0);
+        if (firstRecord.containsKey("id")) {
+            return true;
+        }
+    }
+    return false;
+}
+
+public Object getUserId(String userName) {
+    Object userId = null;
+
+    String inactiveUserFetch = BASE_URL + "/x/users/v2/employees?userName=" + userName + "&status=INACTIVE";
+    String activeUserFetch = BASE_URL + "/x/users/v2/employees?userName=" + userName + "&status=ACTIVE";
+
+    Map headers = new HashMap();
+    headers.put("Authorization", "Bearer " + getBearerToken(OAUTH_URL, CLIENT_ID, CLIENT_SECRET));
+    headers.put("Accept", "application/json");
+
+    List allowedStatus = Arrays.asList("200");
+
+    String inactiveResponse = restClient.executeGet(inactiveUserFetch, headers, allowedStatus);
+    Map inactiveMap = JsonUtil.toMap(inactiveResponse);
+    List inactiveData = (List) inactiveMap.get("data");
+
+    if (inactiveData != null && !inactiveData.isEmpty()) {
+        Map firstRecord = (Map) inactiveData.get(0);
+        if (firstRecord.containsKey("id")) {
+            userId = firstRecord.get("id");
+        }
+    }
+
+    String activeResponse = restClient.executeGet(activeUserFetch, headers, allowedStatus);
+    Map activeMap = JsonUtil.toMap(activeResponse);
+    List activeData = (List) activeMap.get("data");
+
+    if (activeData != null && !activeData.isEmpty()) {
+        Map firstRecord = (Map) activeData.get(0);
+        if (firstRecord.containsKey("id")) {
+            userId = firstRecord.get("id");
+        }
+    }
+
+    return userId;
+}
+
+public boolean processEnableAccount(String userId) {
+    String enableUserUrl = BASE_URL + "/x/users/v2/employees/" + userId;
+
+    Map workerStatus = new HashMap();
+    workerStatus.put("active", true);
+
+    Map body = new HashMap();
+    body.put("workerStatus", workerStatus);
+
+    String finalBody = JsonUtil.render(body);
+
+    Map headers = new HashMap();
+    headers.put("Authorization", "Bearer " + getBearerToken(OAUTH_URL, CLIENT_ID, CLIENT_SECRET));
+    headers.put("Accept", "application/json");
+    headers.put("Content-Type", "application/json");
+
+    List allowedStatus = Arrays.asList("200", "201", "204");
+
+    String response = restClient.executePatch(enableUserUrl, finalBody, headers, allowedStatus);
+    return true;
+}
+
+public boolean addTestOutToUser(String userId, String learningObjectId) {
+    String addTestOutUrl = BASE_URL + "/v1/transcripts/assign";
+
+    Map requestBody = new HashMap();
+    requestBody.put("userId", userId);
+    requestBody.put("learningObjectId", learningObjectId);
+    requestBody.put("assignment", "registered");
+    requestBody.put("comment", "Assigned by SailPoint ISC");
+    requestBody.put("sendEmails", false);
+
+    String finalBody = JsonUtil.render(requestBody);
+
+    Map headers = new HashMap();
+    headers.put("Authorization", "Bearer " + getBearerToken(OAUTH_URL, CLIENT_ID, CLIENT_SECRET));
+    headers.put("Accept", "application/json");
+    headers.put("Content-Type", "application/json");
+
+    List allowedStatus = Arrays.asList("200", "201", "204");
+
+    String response = restClient.executePost(addTestOutUrl, finalBody, headers, allowedStatus);
+
+    if (response == null || response.trim().isEmpty()) {
+        log.error("Cornerstone_Create_BeforeOperationRule | Empty response while adding TestOut for user: " + userId);
+        return false;
+    }
+
+    try {
+        Map respMap = (Map) JsonUtil.toMap(response);
+
+        String status = (String) respMap.get("status");
+        if ("success".equalsIgnoreCase(status)) {
+            log.info("Cornerstone_Create_BeforeOperationRule | TestOut added successfully for user: " + userId);
+            return true;
+        } else {
+            log.error("Cornerstone_Create_BeforeOperationRule | Failed to add TestOut for user: " + userId + " | Response: " + response);
+            return false;
+        }
+    } catch (Exception e) {
+        log.error("Cornerstone_Create_BeforeOperationRule | Error parsing response for user: " + userId + " | Response: " + response, e);
+        return false;
+    }
+}
+
+Map requestBody = new HashMap();
+
+public String updateJobTitle(String userId, String orgId) {
+    try {
+        String enableUserUrl = BASE_URL + "/x/users/v2/employees/" + userId;
+
+        Map orgJobTitleMap = new HashMap();
+        orgJobTitleMap.put("7064", "3560");
+        orgJobTitleMap.put("7066", "3562");
+        orgJobTitleMap.put("7067", "3545");
+
+        Map ou = new HashMap();
+        Map ou1 = new HashMap();
+        ou1.put("id", 7065);
+        ou1.put("typeId", 2);
+
+        Map ou2 = new HashMap();
+        ou2.put("id", 7068);
+        ou2.put("typeId", 16);
+
+        if (orgId == null || orgId.isEmpty()) {
+            log.error("Cornerstone_Create_BeforeOperationRule | Invalid orgId: " + orgId + " for userId: " + userId);
+            ou.put("id", 3562);
+            ou.put("typeId", 4);
+        } else {
+            ou.put("id", orgJobTitleMap.get(orgId));
+            ou.put("typeId", 4);
+        }
+
+        List ousList = new ArrayList();
+        ousList.add(ou);
+        ousList.add(ou1);
+        ousList.add(ou2);
+
+        requestBody.put("ous", ousList);
+        String finalBody = JsonUtil.render(requestBody);
+        return finalBody;
+
+    } catch (Exception e) {
+        throw new RuntimeException("Error updating Job Title for userId: " + userId + ", orgId: " + orgId, e);
+    }
+}
+
+Map body = requestEndPoint.getBody();
+String jsonBody = (String) body.get("jsonBody");
+Map jsonMap = JsonUtil.toMap(jsonBody);
+
+if (provisioningPlan != null) {
+    for (AccountRequest accReq : Util.iterate(provisioningPlan.getAccountRequests())) {
+        log.error("Cornerstone_Create_BeforeOperationRule | Inspecting AccountRequest for nativeIdentity: " + accReq.getNativeIdentity());
+
+        for (AttributeRequest attReq : Util.iterate(accReq.getAttributeRequests())) {
+
+            if ("department".equalsIgnoreCase(attReq.getName())) {
+                String val = (String) attReq.getValue();
+                departmentValue = (val != null) ? val.trim() : null;
+
+                log.error("Cornerstone_Create_BeforeOperationRule | Found department attribute: '" + departmentValue + "'");
+            }
+
+            if ("organization".equalsIgnoreCase(attReq.getName())) {
+                String val = (String) attReq.getValue();
+                orgValue = (val != null) ? val.trim() : null;
+                log.error("Cornerstone_Create_BeforeOperationRule | Found org attribute: '" + orgValue + "'");
+            }
+
+            if ("AllTrainingIDs".equalsIgnoreCase(attReq.getName())) {
+                String val = (String) attReq.getValue();
+                trainingId = (val != null) ? val.trim() : null;
+                log.error("Cornerstone_Create_BeforeOperationRule | Found org attribute: '" + trainingId + "'");
+            }
+
+            if ("userName".equalsIgnoreCase(attReq.getName())) {
+                String val = (String) attReq.getValue();
+                userName = (val != null) ? val.trim() : null;
+                log.error("Cornerstone_Create_BeforeOperationRule | Found org attribute: '" + userName + "'");
+            }
+
+            if ("job_title".equalsIgnoreCase(attReq.getName())) {
+                String val = (String) attReq.getValue();
+                jobTitlte = (val != null) ? val.trim() : null;
+                log.error("Cornerstone_Create_BeforeOperationRule | Found org attribute: '" + userName + "'");
+            }
+        }
+
+        break;
+    }
+}
+
+Integer departmentId = null;
+if (departmentValue != null && !departmentValue.isEmpty()) {
+    departmentId = getDepartmentId(departmentValue);
+}
+
+if (userAccountPresent(userName)) {
+    userId = getUserId(userName);
+
+    if (userId != null) {
+        log.error("Cornerstone_Create_BeforeOperationRule | User ID found: " + userId);
+        Boolean activateAccount = processEnableAccount(userId.toString());
+
+        if (activateAccount) {
+            log.error("Cornerstone_Create_BeforeOperationRule | TestOut added successfully for user: " + userName);
+
+            String strUserId = userId.toString();
+            String updateJobTitleUrl = BASE_URL + "/x/users/v2/employees/" + strUserId;
+
+            requestEndPoint.setFullUrl(updateJobTitleUrl);
+            requestEndPoint.setHttpMethodType("PATCH");
+
+            String finalBody = updateJobTitle(userId.toString(), orgValue);
+            body.put("jsonBody", finalBody);
+
+            requestEndPoint.setBody(body);
+            requestEndPoint.setRootPath("$.*");
+
+            log.error("Cornerstone_Create_BeforeOperationRule | Job Title updated successfully for user: " + userName);
+        } else {
+            log.error("Cornerstone_Create_BeforeOperationRule | Failed to activate user account for user: " + userName);
+        }
+    }
+
+} else {
+    jsonMap.put("ous", createOU(departmentId, orgValue, jobTitlte));
+
+    String finalBody = JsonUtil.render(jsonMap);
+    body.put("jsonBody", finalBody);
+    requestEndPoint.setBody(body);
+}
+
+return requestEndPoint;
